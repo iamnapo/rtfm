@@ -78,10 +78,10 @@ const RESERVED = new Map([
 	["completion", { letter: "", line: "--completion <shell>  Set up completion for bash, zsh or fish" }],
 ]);
 
-const isFree = (letter: string, declared: Declared[]) =>
-	letter !== "" && declared.every((flag) => flag.short !== letter);
+const isFree = (letter: string, name: string, declared: Declared[]) =>
+	letter !== "" && declared.every((flag) => flag.short !== letter || flag.name === name);
 
-const camel = (name: string) => name.replaceAll(/-(\w)/g, (_, letter: string) => letter.toUpperCase());
+const camel = (name: string) => name.replaceAll(/-+(\w?)/g, (_, letter: string) => letter.toUpperCase());
 
 const readRows = (text: string) => {
 	let commandIndent: string | undefined;
@@ -165,7 +165,7 @@ const format = (text: string, declared: Declared[]) => {
 	const { bin } = ownPackage();
 	const missing = [...RESERVED]
 		.filter(([name]) => !listed.has(name) && (name !== "completion" || bin !== undefined))
-		.map(([, { letter, line }]) => `${indent}${isFree(letter, declared) ? `-${letter}, ` : ""}${line}`);
+		.map(([name, { letter, line }]) => `${indent}${isFree(letter, name, declared) ? `-${letter}, ` : ""}${line}`);
 	lines.splice(end, 0, ...(last === -1 ? ["", "Options"] : []), ...missing);
 
 	const complete = readRows(lines.join("\n"));
@@ -312,7 +312,7 @@ const toOptions = (flags: Declared[], declared: Declared[]) => {
 
 	for (const [name, { letter }] of RESERVED) {
 		options[name] = {
-			...(isFree(letter, declared) && { short: letter }),
+			...(isFree(letter, name, declared) && { short: letter }),
 			...options[name],
 			type: name === "completion" ? "string" : "boolean",
 			multiple: false,
@@ -359,21 +359,19 @@ const rtfm = <const S extends string>(text: S, args = process.argv.slice(2)) => 
 
 	const { COMP_LINE: typed, COMP_POINT: cursor } = process.env;
 	if (args[0] === "--completion" && typed !== undefined) {
-		const words = typed
-			.slice(0, Number(cursor ?? typed.length))
-			.trimStart()
-			.split(/\s+/)
-			.slice(1);
-		const word = words.pop() ?? "";
+		const before = [...typed].slice(0, Number(cursor ?? typed.length)).join("");
+		const parts = before.match(/(?:\\.?|"(?:\\.|[^"\\])*"?|'[^']*'?|[^\s"'\\])+|\s+$/g) ?? [];
+		const words = parts.slice(1);
+		const word = (words.pop() ?? "").trim();
 		const command = commandIn(words);
-		const flags = flagsOf(command);
-		const labels = new Set([...flags.map((flag) => flag.label), ...RESERVED.keys().map((name) => `--${name}`)]);
-		const previous = words.at(-1) ?? "";
-		const isValue = flags.some((flag) => flag.hasValue && [flag.label, `-${flag.short}`].includes(previous));
+		const labels = new Set([
+			...flagsOf(command).map((flag) => flag.label),
+			...RESERVED.keys().map((name) => `--${name}`),
+		]);
 		const candidates
-			= word.startsWith("-")
+			= word.startsWith("-") && !words.includes("--")
 				? labels
-				: command === undefined && !isValue
+				: command === undefined && commandIn([...words, word]) !== undefined
 					? commands
 					: [];
 		for (const candidate of candidates) if (candidate.startsWith(word)) console.log(candidate);
@@ -388,7 +386,14 @@ const rtfm = <const S extends string>(text: S, args = process.argv.slice(2)) => 
 		allowPositionals: true,
 		allowNegative: true,
 	} as const;
-	const asked = parseArgs({ ...config, strict: false }).values;
+	const loose = { ...config, strict: false, tokens: true } as const;
+	const typos = new Set<number>();
+	for (const token of parseArgs(loose).tokens) {
+		if (token.kind === "option" && !Object.hasOwn(config.options, token.name)) typos.add(token.index);
+		if (token.kind === "option-terminator" && config.args[token.index] !== "--") typos.add(token.index);
+	}
+
+	const asked = parseArgs({ ...loose, args: config.args.filter((_, index) => !typos.has(index)) }).values;
 	if (asked["help"] === true || asked["version"] === true) {
 		console.log(asked["help"] === true ? format(text, declared) : ownPackage().version);
 		process.exit(0);
@@ -400,12 +405,20 @@ const rtfm = <const S extends string>(text: S, args = process.argv.slice(2)) => 
 	}
 
 	if (commands.length > 0 && !commands.includes(command ?? "")) {
+		const previous = args[args.indexOf(command ?? "") - 1] ?? "";
+		const early = declared.filter((flag) => flag.command && flag.hasValue);
+		if (early.some((flag) => [flag.label, `-${flag.short}`].includes(previous))) {
+			return fail("Put the command before its flags");
+		}
+
 		const problem = command === undefined ? "Missing command" : `Unknown command '${command}'`;
 		return fail(`${problem}, use one of: ${commands.join(", ")}`);
 	}
 
 	try {
 		const { values, positionals } = parseArgs(config);
+		const dashed = config.args.find((_, index) => typos.has(index));
+		if (dashed !== undefined) throw new Error(`Unknown option '${dashed}'`);
 		if (command !== undefined && positionals[0] !== command) throw new Error("Put the command before its flags");
 
 		const own = flagsHere.filter((flag) => !RESERVED.has(flag.name));

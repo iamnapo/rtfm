@@ -105,6 +105,12 @@ await test("`--pin`", () => {
 	assert.equal(rtfm("--pin", ["--pin"]).flags.pin, true);
 });
 
+await test("extra dashes in a name", () => {
+	const { flags } = rtfm("--dry--run\n--pin-", ["--dry--run"]);
+	assert.ok(true satisfies Equal<typeof flags, { dryRun: boolean; pin: boolean }>);
+	assert.deepEqual(flags, { dryRun: true, pin: false });
+});
+
 await test("`--no-ci`", () => {
 	const { flags } = rtfm("--no-ci", []);
 	assert.ok(true satisfies Equal<typeof flags, { ci: boolean }>);
@@ -301,6 +307,60 @@ await test("`-h` and `-v` work, unless the text uses them for something else", (
 	const command = "Commands\n  add  A\n    -h, --hot\n  list  L";
 	assert.equal(cli(command, "list", "-h").status, 2);
 	assert.equal(cli(command, "list", "-v").stdout, version);
+
+	const own = "Commands\n  add  A\n    -h, --help  Me\n    -v, --version\n  list  L";
+	assert.match(cli(own, "-h").stdout, /^ {2}-h, --help {12}Show this help\n {2}-v, --version /m);
+	for (const args of [["-v"], ["add", "-v"], ["list", "-v"]]) assert.equal(cli(own, ...args).stdout, version);
+});
+
+await test("a built-in flag in a group with an unknown letter is a typo", () => {
+	const text = "-j, --json\n-o, --output <file>";
+	for (const [arg, letter] of [
+		["-das", "d"],
+		["-dash", "d"],
+		["-av", "a"],
+		["-va", "a"],
+		["-help", "e"],
+		["-version", "e"],
+	] as const) {
+		const { status, stdout, stderr } = cli(text, arg);
+		assert.deepEqual({ status, stdout }, { status: 2, stdout: "" });
+		assert.ok(stderr.startsWith(`Unknown option '-${letter}'`));
+	}
+
+	const help = cli(text, "--help");
+	for (const args of [["-jh"], ["-hj"], ["-hv"], ["-d", "-h"], ["-dash", "--help"]]) {
+		assert.deepEqual(cli(text, ...args), help);
+	}
+
+	assert.equal(cli(text, "-jv").stdout, `${packageJson.version}\n`);
+	assert.deepEqual(rtfm(text, ["-osh"]).flags, { json: false, output: "sh" });
+
+	const command = "Commands\n  add  A\n    -p, --pin\n  list  L";
+	assert.equal(cli(command, "add", "-ph").stdout, cli(command, "--help").stdout);
+	assert.equal(cli(command, "list", "-ph").status, 2);
+
+	const renamed = "-H, --help\n-c, --completion <shell>";
+	assert.equal(cli(renamed, "-c", "bash").status, 0);
+	assert.equal(cli(renamed, "-c", "zsh", "-xcbash").stdout, cli(renamed, "-c", "zsh").stdout);
+	for (const args of [["-xH"], ["-xc", "bash"], ["-xcbash"], ["--no-help", "-xH"]]) {
+		const { status, stdout, stderr } = cli(renamed, ...args);
+		assert.deepEqual({ status, stdout }, { status: 2, stdout: "" });
+		assert.ok(stderr.startsWith("Unknown option '-x'"));
+	}
+
+	assert.equal(cli(renamed, "--no-completion").status, 2);
+	assert.match(cli(text, "--help=x", "-dh").stderr, /^Option '-h, --help' does not take an argument/);
+});
+
+await test("a dash in a group of letters is a typo, and doesn't end the flags", () => {
+	const text = "-j, --json\n-o, --output <file>";
+	for (const args of [["-j-o"], ["-j-o", "--output", "x"], ["-j--help"]]) {
+		assert.deepEqual(cli(text, ...args), { status: 2, stdout: "", stderr: `Unknown option '${args[0]}'\n` });
+	}
+
+	assert.deepEqual(cli(text, "-j-o", "--help"), cli(text, "--help"));
+	assert.deepEqual(rtfm(text, ["-joa-b", "--", "-j-o"]), { flags: { json: true, output: "a-b" }, input: ["-j-o"] });
 });
 
 await test("`<number>`", () => {
@@ -446,6 +506,9 @@ await test("subcommands", () => {
 		[["add", "-p", "1", "--quiet"], "Option '--priority' can't be used with '--quiet'\n"],
 		[["--tag", "list", "add", "milk"], "Put the command before its flags\n"],
 		[["--tag", "list"], "Put the command before its flags\n"],
+		[["--tag", "x", "add"], "Put the command before its flags\n"],
+		[["-p", "1", "add"], "Put the command before its flags\n"],
+		[["--quiet", "x", "add"], "Unknown command 'x', use one of: add, list\n"],
 	] as const) {
 		assert.deepEqual(cli(NOTES, ...args), { status: 2, stdout: "", stderr });
 	}
@@ -501,7 +564,17 @@ await test("`--completion`", () => {
 		"--version",
 		"--completion",
 	]);
-	assert.deepEqual(complete(NOTES, "notes --file "), []);
+	for (const line of ["notes --file ", "notes --completion "]) assert.deepEqual(complete(NOTES, line), []);
+	const grouped = "Commands\n  add  A\n\n-q, --quiet\n-f, --file <path>";
+	assert.deepEqual(complete(grouped, "cli -qf "), []);
+	assert.deepEqual(complete(grouped, "cli -qfx "), ["add"]);
+	assert.deepEqual(complete(grouped, "cli add -- -"), []);
+	for (const file of ["'my notes'", String.raw`my\ notes`, String.raw`"a \" b"`]) {
+		assert.deepEqual(complete(grouped, `cli --file ${file} `), ["add"]);
+		assert.deepEqual(complete(grouped, `cli --file ${file.slice(0, 4)}`), []);
+	}
+
+	assert.deepEqual(complete(NOTES, "notes add \u{1F600} --t", 15), ["--tag"]);
 	assert.deepEqual(complete("--no-ci", "cli --no"), ["--no-ci"]);
 	assert.deepEqual(complete("--pin", "cli "), []);
 
