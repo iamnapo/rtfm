@@ -1,0 +1,7 @@
+node_modules/
+distribution
+.eslintcache
+*.log
+*.tgz
+.env
+pnpm-lock.yaml
