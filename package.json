@@ -1,6 +1,6 @@
 {
 	"name": "@iamnapo/rtfm",
-	"version": "1.0.0",
+	"version": "0.0.0",
 	"description": "Write the help text. Get the flags, parsed and typed.",
 	"keywords": [
 		"args",
@@ -53,6 +53,7 @@
 		}
 	},
 	"publishConfig": {
-		"access": "public"
+		"access": "public",
+		"provenance": true
 	}
 }

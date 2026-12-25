@@ -186,8 +186,8 @@ await test("`--help` prints the text aligned, listed or not, and isn't in `flags
 		"                          and deeper",
 		"  --bare",
 		"  --size <number>       (default: 1)",
-		"  --help                Show this help",
-		"  --version             Show the version",
+		"  -h, --help            Show this help",
+		"  -v, --version         Show the version",
 		"  --completion <shell>  Set up completion for bash, zsh or fish",
 		"",
 		"Bye",
@@ -196,12 +196,12 @@ await test("`--help` prints the text aligned, listed or not, and isn't in `flags
 	assert.deepEqual(cli(text, "--help"), { status: 0, stdout: expected, stderr: "" });
 	const listed = "--version\n--completion <shell>";
 	assert.equal(cli(`-h, --help  Me\n${listed}`, "--help").stdout, `-h, --help            Me\n${listed}\n`);
-	assert.match(cli(`--help-all\n${listed}`, "--help").stdout, /^--help {16}Show this help$/m);
+	assert.match(cli(`--help-all\n${listed}`, "--help").stdout, /^-h, --help {12}Show this help$/m);
 	assert.match(
 		cli("--pin  A\n       B\n--long-name <directory>  C", "--help").stdout,
 		/^--pin {20}A\n {25}B\n--long-name <directory> {2}C\n/,
 	);
-	assert.match(cli("Usage: cli", "--help").stdout, /^Usage: cli\n\nOptions\n {2}--help {16}Show this help\n/);
+	assert.match(cli("Usage: cli", "--help").stdout, /^Usage: cli\n\nOptions\n {2}-h, --help {12}Show this help\n/);
 
 	const coloured = "\n\t\u{1B}[32m--pin\u{1B}[39m  A PIN\n";
 	assert.equal(cli(coloured, "--help").stdout, `${coloured}\n`);
@@ -255,8 +255,6 @@ await test("`--version` prints the version of the CLI's package, listed or not, 
 	const expected = { status: 0, stdout: `${packageJson.version}\n`, stderr: "" };
 	assert.deepEqual(cli("--pin", "--version"), expected);
 	assert.deepEqual(cli("--pin", "--pni", "--version"), expected);
-	assert.deepEqual(cli("-v, --version  Show the version", "-v"), expected);
-	assert.equal(cli("--pin", "-v").status, 2);
 	assert.match(cli("--pin", "--version", "--help").stdout, /^--pin\n/);
 
 	const directory = mkdtempSync(path.join(tmpdir(), "rtfm-"));
@@ -288,10 +286,21 @@ await test("`--version` prints the version of the CLI's package, listed or not, 
 	assert.deepEqual(flags, { pin: false });
 });
 
-await test("`-h` is help only if the text says so", () => {
-	assert.equal(cli("-h, --help  Show this", "-h").status, 0);
-	assert.equal(cli("--pin", "-h").status, 2);
-	assert.equal(rtfm("-h, --host <name>", ["-h", "localhost"]).flags.host, "localhost");
+await test("`-h` and `-v` work, unless the text uses them for something else", () => {
+	const version = `${packageJson.version}\n`;
+	for (const text of ["--pin", "--help  Me\n--version", "-h, --help  Me\n-v, --version"]) {
+		assert.equal(cli(text, "-h").stdout, cli(text, "--help").stdout);
+		assert.equal(cli(text, "-v").stdout, version);
+	}
+
+	const taken = "-h, --house\n-v, --verbose";
+	assert.deepEqual(rtfm(taken, ["-hv"]).flags, { house: true, verbose: true });
+	assert.match(cli(taken, "--help").stdout, /^--help .*\n--version /m);
+	assert.equal(cli("-H, --help", "-h").status, 2);
+
+	const command = "Commands\n  add  A\n    -h, --hot\n  list  L";
+	assert.equal(cli(command, "list", "-h").status, 2);
+	assert.equal(cli(command, "list", "-v").stdout, version);
 });
 
 await test("`<number>`", () => {
@@ -442,7 +451,7 @@ await test("subcommands", () => {
 	}
 
 	assert.match(cli(NOTES, "add", "--plain").stderr, /^Unknown option '--plain'.*\n$/);
-	assert.match(cli(NOTES, "add", "--help").stdout, /^ {2}--quiet {20}Say less\n {2}--help {21}Show this help\n/m);
+	assert.match(cli(NOTES, "add", "--help").stdout, /^ {2}--quiet {20}Say less\n {2}-h, --help {17}Show this help\n/m);
 	assert.match(
 		cli(NOTES, "--help").stdout,
 		/^ {2}add <text> {17}Add a note\n {29}and more\n {4}--tag <tag>\.\.\. {11}Tags\n/m,

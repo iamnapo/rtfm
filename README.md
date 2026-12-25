@@ -46,7 +46,7 @@ The type of `flags` comes from the text:
 }
 ```
 
-`my-cli --help` aligns the descriptions and adds the built-in flags:
+`my-cli --help` aligns the descriptions and adds the [built-in flags](#built-in-flags):
 
 ```
 Usage
@@ -61,8 +61,8 @@ Options
   --pretty              Indent the JSON (requires --json)
   --quiet               Print nothing (conflicts with --json)
   --no-color            Print without colours
-  --help                Show this help
-  --version             Show the version
+  -h, --help            Show this help
+  -v, --version         Show the version
   --completion <shell>  Set up completion for bash, zsh or fish
 ```
 
@@ -70,29 +70,27 @@ Options
 
 A line defines a flag when it starts with `-` and has a `--name`. Put two or more spaces between the flag and its description. Other lines are only printed.
 
-| In the help text | Result |
+| In the help text | In `flags` |
 | --- | --- |
-| `--json` | `boolean`, `false` unless passed |
-| `--no-color` | `flags.color`, `true` unless `--no-color` is passed |
-| `--no-op` | `flags.noOp`, `false` unless passed |
-| `--api-key <key>` or `--api-key=<key>` | `flags.apiKey`, `string \| undefined` |
-| `-o, --output <file>` or `--output, -o <file>` | `-o` works too |
-| `--limit <number>` | `number \| undefined`, and any other value is an error |
-| `--tag <tag>...` or `--tag <tag...>` | `string[]`, one item for each time it's passed |
-| `--port <number>...` | `number[]` |
+| `--json` | `json: boolean` |
+| `--no-color` | `color: boolean`, `true` by default |
+| `--no-op` | `noOp: boolean` |
+| `--api-key <key>` or `--api-key=<key>` | `apiKey: string \| undefined` |
+| `-o, --output <file>` or `--output, -o <file>` | `output: string \| undefined` |
+| `--limit <number>` | `limit: number \| undefined` |
+| `--tag <tag>...` or `--tag <tag...>` | `tag: string[]`, one item for each `--tag` |
+| `--port <number>...` | `port: number[]` |
 
-These go in the description, on the same line as the flag:
+The description, on the same line, can add rules:
 
-| In the description | Result |
+| In the description | Meaning |
 | --- | --- |
-| `(default: 10)` | The value when the flag isn't passed. For a list, separate the values with commas. |
-| `(required)` | Leaving the flag out is an error |
-| `(requires --json)` | Passing the flag without `--json` is an error |
-| `(conflicts with --json, --quiet)` | Passing the flag with either of them is an error |
+| `(default: 10)` | The value when the flag isn't passed. Separate the values of a list with commas. |
+| `(required)` | The flag has to be passed |
+| `(requires --json)` | The flag only works with `--json` |
+| `(conflicts with --json, --quiet)` | The flag doesn't work with either of them |
 
-`(default: …)` and `(required)` only apply to flags that take a value, and remove `undefined` from the type. A default doesn't count as passing the flag.
-
-A mistake in the help text, like the same flag twice or a rule about a flag that isn't there, throws on every run.
+The first two are for flags that take a value, and remove `undefined` from the type. A default doesn't count as passing the flag.
 
 ## Subcommands
 
@@ -117,7 +115,19 @@ if (command === "add") console.log(input, flags.tag, flags.file);
 if (command === "list") console.log(flags.json, flags.file);
 ```
 
-`command` is `"add" | "list"`, and checking it narrows the type of `flags`. A missing or unknown command is an error. Put a command's own flags after it. The section ends at the next line that is indented less than its commands.
+`command` is `"add" | "list"`, and checking it narrows the type of `flags`. When running the CLI, put a command's own flags after it.
+
+The section ends at the next line that is indented less than its commands.
+
+## Built-in flags
+
+These work without being in the text, and aren't in `flags`. You can still use `-h` and `-v` for your own flags.
+
+| Flag | What it prints |
+| --- | --- |
+| `-h, --help` | The help text, with long descriptions wrapped to the width of the terminal. Coloured text stays as written. |
+| `-v, --version` | The version in the `package.json` nearest to the script that runs |
+| `--completion <shell>` | The setup for [shell completion](#shell-completion) |
 
 ## Shell completion
 
@@ -131,24 +141,21 @@ To complete commands and flags, add this line to the shell's config:
 
 The name comes from `bin` in the CLI's `package.json`, and a CLI without one has no `--completion`. Anything that isn't a command or a flag completes to file names.
 
-## Running the CLI
+## Errors
 
-- `--help` prints the help text, with long descriptions wrapped to the width of the terminal, and exits with 0. Coloured text is printed as written.
-- `--version` prints the version from the `package.json` nearest to the script that runs, and exits with 0.
-- `--help`, `--version` and `--completion` work even if the text doesn't list them, and they aren't in `flags`. For `-h` and `-v`, list them: `-h, --help`.
-- An unknown flag, a wrong value or a broken rule prints one line to stderr and exits with 2.
+If the CLI is used wrong, it prints one line to stderr and exits with 2. If the help text has a mistake, like the same flag twice, `rtfm` throws.
 
 ## API
 
 ### rtfm(text, args?)
 
-Returns `{ flags, input }`, and `command` if the text has a `Commands` section. `input` is a `string[]` with the arguments that aren't flags.
+Returns `flags`, `input` with the arguments that aren't flags, and `command` if the text has subcommands.
 
 #### text
 
 Type: `string`
 
-The help text. Text that is built at runtime still parses, but `flags` isn't typed from it.
+The help text. If it's built at runtime, it still parses, but without types.
 
 #### args
 

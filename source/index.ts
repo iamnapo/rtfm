@@ -73,10 +73,13 @@ type Declared = {
 
 const NAME = /--(no-)?([\w-]+)/;
 const RESERVED = new Map([
-	["help", "--help  Show this help"],
-	["version", "--version  Show the version"],
-	["completion", "--completion <shell>  Set up completion for bash, zsh or fish"],
+	["help", { letter: "h", line: "--help  Show this help" }],
+	["version", { letter: "v", line: "--version  Show the version" }],
+	["completion", { letter: "", line: "--completion <shell>  Set up completion for bash, zsh or fish" }],
 ]);
+
+const isFree = (letter: string, declared: Declared[]) =>
+	letter !== "" && declared.every((flag) => flag.short !== letter);
 
 const camel = (name: string) => name.replaceAll(/-(\w)/g, (_, letter: string) => letter.toUpperCase());
 
@@ -142,7 +145,7 @@ const wrap = (text: string, indent: number) => {
 		.trimEnd();
 };
 
-const format = (text: string) => {
+const format = (text: string, declared: Declared[]) => {
 	if (text !== stripVTControlCharacters(text)) return text;
 
 	const written = text
@@ -162,7 +165,7 @@ const format = (text: string) => {
 	const { bin } = ownPackage();
 	const missing = [...RESERVED]
 		.filter(([name]) => !listed.has(name) && (name !== "completion" || bin !== undefined))
-		.map(([, line]) => indent + line);
+		.map(([, { letter, line }]) => `${indent}${isFree(letter, declared) ? `-${letter}, ` : ""}${line}`);
 	lines.splice(end, 0, ...(last === -1 ? ["", "Options"] : []), ...missing);
 
 	const complete = readRows(lines.join("\n"));
@@ -290,8 +293,7 @@ const readHelp = (text: string) => {
 		for (const [, kind, labels = ""] of flag.line.matchAll(/\((requires|conflicts with) (-[^)]*)\)/g)) {
 			for (const label of labels.split(/, */)) {
 				const other = declared.find((it) => it.label === label && (!it.command || it.command === flag.command));
-				if (!other)
-					throw new Error(`No flag is called ${label} in the help text: ${flag.line}`);
+				if (!other) throw new Error(`No flag is called ${label} in the help text: ${flag.line}`);
 				rules.push({ flag, requires: kind === "requires", other });
 			}
 		}
@@ -300,7 +302,7 @@ const readHelp = (text: string) => {
 	return { declared, commands, rules };
 };
 
-const toOptions = (flags: Declared[]) => {
+const toOptions = (flags: Declared[], declared: Declared[]) => {
 	const options: NonNullable<ParseArgsConfig["options"]> = {};
 	for (const { name, short, off, hasValue } of flags) {
 		const alias = short && { short };
@@ -308,8 +310,13 @@ const toOptions = (flags: Declared[]) => {
 		if (off) options[`no-${name}`] = { type: "boolean", ...alias };
 	}
 
-	for (const name of RESERVED.keys()) {
-		options[name] = { ...options[name], type: name === "completion" ? "string" : "boolean", multiple: false };
+	for (const [name, { letter }] of RESERVED) {
+		options[name] = {
+			...(isFree(letter, declared) && { short: letter }),
+			...options[name],
+			type: name === "completion" ? "string" : "boolean",
+			multiple: false,
+		};
 	}
 
 	return options;
@@ -341,13 +348,22 @@ const rtfm = <const S extends string>(text: S, args = process.argv.slice(2)) => 
 	const flagsOf = (command: string | undefined) => declared.filter((flag) => !flag.command || flag.command === command);
 	const commandIn = (words: string[]) => {
 		if (commands.length === 0) return;
-		const { tokens } = parseArgs({ args: words, options: toOptions(flagsOf("")), strict: false, tokens: true });
+		const { tokens } = parseArgs({
+			args: words,
+			options: toOptions(flagsOf(""), declared),
+			strict: false,
+			tokens: true,
+		});
 		return tokens.find((token) => token.kind === "positional")?.value;
 	};
 
 	const { COMP_LINE: typed, COMP_POINT: cursor } = process.env;
 	if (args[0] === "--completion" && typed !== undefined) {
-		const words = typed.slice(0, Number(cursor ?? typed.length)).trimStart().split(/\s+/).slice(1);
+		const words = typed
+			.slice(0, Number(cursor ?? typed.length))
+			.trimStart()
+			.split(/\s+/)
+			.slice(1);
 		const word = words.pop() ?? "";
 		const command = commandIn(words);
 		const flags = flagsOf(command);
@@ -368,13 +384,13 @@ const rtfm = <const S extends string>(text: S, args = process.argv.slice(2)) => 
 	const flagsHere = flagsOf(command);
 	const config = {
 		args: joinNegatives(args, flagsHere),
-		options: toOptions(flagsHere),
+		options: toOptions(flagsHere, declared),
 		allowPositionals: true,
 		allowNegative: true,
 	} as const;
 	const asked = parseArgs({ ...config, strict: false }).values;
 	if (asked["help"] === true || asked["version"] === true) {
-		console.log(asked["help"] === true ? format(text) : ownPackage().version);
+		console.log(asked["help"] === true ? format(text, declared) : ownPackage().version);
 		process.exit(0);
 	}
 
